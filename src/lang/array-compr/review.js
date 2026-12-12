@@ -3,7 +3,7 @@
 // renamed and bodies reordered. A stage refusal is reviewed by collecting every error OPA would
 // report — locals, conflicting rules, undefined functions, unsafe variables — and standing the
 // first by source location, as OPA's error list is sorted: safety is skipped when a function or
-// conflict error stands, and a rule's unsafe key-head variable stands alone over body safety.
+// conflict error stands, and a rule's unsafe head variables stand alone over body safety.
 
 import { afterStages, onStageError } from '../../core/compile.js';
 import { CODES, regoError } from '../../core/errors.js';
@@ -47,7 +47,7 @@ function minCandidate(candidates) {
 // The first error OPA would report for the modules, or null. OPA's stages fail in order — locals
 // (referenced/assigned above), then conflicts and function/type errors, then safety, then unused
 // names — so a candidate of an earlier stage stands over every later one wherever it sits; within
-// a stage the earliest source location stands. A key-head unsafe variable stands alone over body
+// a stage the earliest source location stands. A head unsafe variable stands alone over body
 // safety, as OPA's head check reports it by itself.
 function moduleCandidate(program) {
   const locals = localsCandidates(program, 'rules');
@@ -59,14 +59,8 @@ function moduleCandidate(program) {
     return minCandidate([...(conflicts !== null ? [conflicts] : []), ...functions]);
   }
   const safety = safetyCandidates(program, 'rules');
-  if (safety.keyHead !== null) return { ...safety.keyHead, stage: 'safety' };
-  const pool = safety.completeHeads.map((head) => ({ ...head, stage: 'safety' }));
-  const completeRules = new Set(safety.completeHeads.map((h) => h.rule));
-  for (const bad of safety.body) {
-    if (completeRules.has(bad.rule)) continue;
-    pool.push({ ...bad, stage: 'safety' });
-  }
-  if (pool.length > 0) return minCandidate(pool);
+  if (safety.heads.length > 0) return minCandidate(safety.heads.map((head) => ({ ...head, stage: 'safety' })));
+  if (safety.body.length > 0) return minCandidate(safety.body.map((bad) => ({ ...bad, stage: 'safety' })));
   const unused = locals.filter((c) => c.bad.unused !== undefined).map((c) => ({ ...c, stage: 'unused' }));
   return unused.length > 0 ? minCandidate(unused) : null;
 }

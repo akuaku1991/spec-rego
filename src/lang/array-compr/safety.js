@@ -9,27 +9,20 @@
 //
 // A scope is {outsideVars, scopeNodes, tree}: the occurrences of the enclosing scopes, the nodes of this scope
 // (its head terms and body, for a comprehension's captured set), and the rule tree for function arities.
-
 import { walk } from '../../core/ast-walk.js';
 import { catalogueEntry } from '../../core/catalogue.js';
 import { nodeAt, patternVars } from '../../compiler/modules/safety.js';
-import { eqSafety, refSafety } from './eq.js';
+import { bindVars, collectPairs, compatible, eqSafety, refSafety } from './eq.js';
 import { declarationsOf, declaredInside } from './vars.js';
 import { nestedScope, scopeVars, preDeclRef } from './reads.js';
 import { comprehensionsIn, headTermsOf, isComprehension, patternSetOf } from './kinds.js';
 import { capturedOf, outsideVarsOf } from './occurrences.js';
-
 import { occurrenceSites } from './sites.js';
-
 const ROOTS = new Set(['data', 'input']);
-
 const union = (...sets) => new Set(sets.flatMap((set) => [...set]));
-
 /** The occurrences outside the comprehension `node` within `scope`: the enclosing scopes' and this scope's own. */
 export { outsideVarsOf } from './occurrences.js';
-
 const capturedMaps = new WeakMap();
-
 function producedInside(compr, scope, initial) {
   const inner = nestedScope(scope, [...headTermsOf(compr), ...compr.body]);
   const produced = analyzeBody(compr.body, inner, initial).produced;
@@ -119,9 +112,22 @@ function callSafety(call, produced, required, scope, strict, inSeg) {
   const name = call.target?.kind === 'builtin' ? call.target.name : null;
   if (name === 'assign') {
     termSafety(call.args[1], produced, required, scope, strict, inSeg);
-    const vars = [];
-    patternVars(call.args[0], vars);
-    for (const v of vars) produced.add(v);
+    // Destructuring binds a pattern variable only where the pattern's shape matches the term's
+    // (`[k, v] := [1]` binds neither; `[k, [v]] := [1, 2]` binds k, not v), as a unification's
+    // pairs do; a pattern variable it does not bind stands unsafe.
+    const bound = new Set();
+    for (const [pattern, term] of collectPairs(call.args[0], call.args[1])) {
+      if (!compatible(pattern, term)) continue;
+      const vars = [];
+      bindVars(pattern, vars);
+      for (const v of vars) bound.add(v);
+    }
+    const all = [];
+    patternVars(call.args[0], all);
+    for (const v of all) {
+      if (bound.has(v)) produced.add(v);
+      else required.push(v);
+    }
     return;
   }
   if (name === 'eq') {

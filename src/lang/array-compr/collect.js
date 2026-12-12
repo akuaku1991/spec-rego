@@ -181,9 +181,9 @@ function isComplete(rule) {
   return rule.key === null && rule.value !== null && rule.value !== undefined;
 }
 
-// A rule's head candidate: a key-side variable (the head pass, standing alone across rules), a
-// complete rule's value variable (judged with its rule), or the body's own first unsafe variable
-// when a head variable is bound (or not) there (`p := v` with `y = [false | y = a]` reports y).
+// A rule's head candidate: a key-side or complete-value variable (the head pass, standing alone
+// across rules), or the body's own first unsafe variable when the head variable is the one a
+// comprehension literal binds circularly (`p := y` with `y = [false | y = a]` reports y).
 function headCandidate(rule, tree, keyPrefix) {
   const { scope, initial, headTerms } = ruleScope(rule, tree);
   const body = analyzeBody(rule.body, scope, initial);
@@ -201,7 +201,7 @@ function headCandidate(rule, tree, keyPrefix) {
       if (bound.size === 0) continue;
       const circular = comprehensionsIn([literal.term ?? literal.domain]).some((compr) => [...capturedIn(compr, scope)]
         .some((capturedName) => bound.has(capturedName) && !body.produced.has(capturedName)));
-      if (circular) return bodyBad() ?? { bad: name, key: [...keyPrefix, -1] };
+      if (circular && bound.has(name)) return bodyBad() ?? { bad: name, key: [...keyPrefix, -1] };
     }
     return { bad: name, key: kind === 'value' ? [...keyPrefix, rule.body.length] : [...keyPrefix, -1], headKind: kind };
   };
@@ -229,33 +229,31 @@ function ruleBodyCandidate(rule, tree, keyPrefix) {
 }
 
 /**
- * The safety candidates of the program's rules (part 'rules') or query (part 'query'): the first
- * key-head candidate across rules, each complete rule's value candidate, and each scope's first
- * body candidate, all with source-order keys.
+ * The safety candidates of the program's rules (part 'rules') or query (part 'query'): each rule's
+ * head candidate (key-side or complete-value), and each scope's first body candidate, all with
+ * source-order keys. OPA's head pass reports its variables alone, over every body variable.
  */
 export function safetyCandidates(program, part) {
   if (part === 'query') {
     const scope = { outsideVars: new Set(), scopeNodes: program.query, tree: program.tree };
     const bad = collectBodyPos(program.query, scope, new Set(), []);
-    return { keyHead: null, completeHeads: [], body: bad === null ? [] : [bad] };
+    return { heads: [], body: bad === null ? [] : [bad] };
   }
-  let keyHead = null;
-  const completeHeads = [];
+  const heads = [];
   const body = [];
   orderedModules(program.modules).forEach((mod, modIndex) => {
     mod.rules.forEach((rule, ruleIndex) => {
       for (let link = rule; link !== null; link = link.else) {
         const prefix = [modIndex, ruleIndex];
         const head = headCandidate(link, program.tree, prefix);
-        if (head !== null && head.headKind === 'key' && keyHead === null) keyHead = head;
-        else if (head !== null && head.headKind === 'value') completeHeads.push({ ...head, rule: link });
+        if (head !== null && head.headKind !== undefined) heads.push({ ...head, rule: link });
         else if (head !== null) body.push(head);
         const bad = ruleBodyCandidate(link, program.tree, prefix);
         if (bad !== null) body.push({ ...bad, rule: link });
       }
     });
   });
-  return { keyHead, completeHeads, body };
+  return { heads, body };
 }
 
 export function displayBad(bad) {

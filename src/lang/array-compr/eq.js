@@ -164,6 +164,15 @@ function orderRequired(a, b, allReq) {
   return out;
 }
 
+// The pattern variables a unification binds: a set's elements bind nothing (`{x} = input.xs[_]`
+// leaves x unsafe), as OPA's safety treats set patterns.
+export function bindVars(term, out) {
+  if (term.kind === 'Var') out.push(term.name);
+  else if (term.kind === 'Ref' && term.head.kind === 'Var' && term.path.length === 0) out.push(term.head.name);
+  else if (term.kind === 'ArrayTerm') for (const item of term.items) bindVars(item, out);
+  else if (term.kind === 'ObjectTerm') for (const [, value] of term.entries) bindVars(value, out);
+}
+
 function bindPairs(pairs, bound, known) {
   for (let progress = true; progress;) {
     progress = false;
@@ -171,7 +180,7 @@ function bindPairs(pairs, bound, known) {
       for (const [term, pattern] of [[x, y], [y, x]]) {
         if (!compatible(term, pattern) || !known(term)) continue;
         const vars = [];
-        patternVars(pattern, vars);
+        bindVars(pattern, vars);
         for (const name of vars) {
           if (!bound.has(name)) {
             bound.add(name);

@@ -78,3 +78,20 @@ test('parse edges', () => {
   assert.throws(() => run('[x + 1 | x = 1]'), (err) => err.code === 'rego_parse_error');
   assert.throws(() => run('[x | ]'), (err) => err.code === 'rego_parse_error');
 });
+
+test('match errors', () => {
+  const matchError = (query, extra) => assert.throws(() => run(query, extra), (err) => {
+    assert.deepEqual([err.name, err.code, err.message], ['RegoError', 'rego_type_error', 'match error']);
+    return true;
+  });
+  // A captured variable the body binds to a value of another kind is a match error, not a plain failure.
+  matchError('x = 4; a = [[x, x] | xs := [[1, "a"]]; xs[_] = x]');
+  matchError('x = 4; a = [1 | xs := [[1, "a"]]; i := 0; not xs[i] = x]');
+  // Matching against a data/input ref fails plainly instead.
+  assert.deepEqual(bindings('k = 1; a = [v | data.m[k] = v]'), ['{"a":[],"k":1}']);
+  // A rebound captured variable keeps the body's spelling in the head.
+  assert.match(run('x = 1; a = [x | xs := [1.0, 1]; xs[_] = x]'), /"a":\[1\.0,1\]/);
+  // An assign pattern that cannot match binds nothing, so its variables stand unsafe.
+  unsafe('a = [k | [k, v] := [1]]', 'k');
+  unsafe('a = [x | {x} = input.xs[_]]', 'x');
+});
